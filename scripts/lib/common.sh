@@ -47,6 +47,22 @@ sha256_stdin() {
     fi
 }
 
+# sha512_file <file> — print the sha512 hex digest of a file.
+sha512_file() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 512 "$1" | awk '{print $1}'
+    elif command -v sha512sum >/dev/null 2>&1; then
+        sha512sum "$1" | awk '{print $1}'
+    else
+        die "neither shasum nor sha512sum is available"
+    fi
+}
+
+# nproc_portable — number of online CPUs.
+nproc_portable() {
+    getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2
+}
+
 # write_sha256 <dir> <filename> — write <filename>.sha256 next to the file,
 # in the `shasum`/`sha256sum` text format (relative filename).
 write_sha256() {

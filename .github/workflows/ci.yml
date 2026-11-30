@@ -30,6 +30,7 @@ jobs:
           bash -n scripts/lib/common.sh
           bash -n scripts/build-bundle.sh
           bash -n scripts/build-picolibc.sh
+          bash -n scripts/build-toolchain.sh
           bash -n scripts/install.sh
           bash -n scripts/check-urls.sh
           sh -n installer.sh
@@ -39,6 +40,7 @@ jobs:
             --shell=bash versions.sh \
             scripts/lib/platform.sh scripts/lib/common.sh \
             scripts/build-bundle.sh scripts/build-picolibc.sh \
+            scripts/build-toolchain.sh \
             scripts/install.sh scripts/check-urls.sh
           shellcheck --shell=sh installer.sh
 

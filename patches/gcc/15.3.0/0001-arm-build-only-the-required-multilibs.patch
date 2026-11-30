@@ -1,0 +1,24 @@
+SPDX-License-Identifier: Apache-2.0
+SPDX-FileCopyrightText: 2026 Core Devices LLC
+
+arm: build only the required multilibs.
+
+With --with-multilib-list=rmprofile, keep the profile's option
+matching and reuse rules but build only the multilibs a generated
+gcc/config/arm/t-multilib-required lists (MULTILIB_REQUIRED_ONLY), so
+the toolchain carries libgcc for the cores it is meant for.
+
+--- a/gcc/config/arm/t-multilib
++++ b/gcc/config/arm/t-multilib
+@@ -224,3 +224,11 @@
+ 			     $(foreach ARCH, armv7, \
+ 			       mthumb/march.$(ARCH)/mfloat-abi.soft=m$(MODE)/march.$(ARCH)/mfloat-abi.softfp))
+ 
++# Build only the multilibs a t-multilib-required fragment lists, if any,
++# and drop the reuse rules that point at multilibs no longer built.
++-include $(srcdir)/config/arm/t-multilib-required
++ifneq ($(MULTILIB_REQUIRED_ONLY),)
++MULTILIB_REQUIRED := $(MULTILIB_REQUIRED_ONLY)
++mlib_reuse_dest = $(subst @,.,$(subst .,=,$(subst \.,@,$(firstword $(subst =, ,$(1))))))
++MULTILIB_REUSE := $(foreach r,$(MULTILIB_REUSE),$(if $(filter $(call mlib_reuse_dest,$(r)),$(MULTILIB_REQUIRED)),$(r)))
++endif
