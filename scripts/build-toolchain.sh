@@ -3,8 +3,12 @@
 # SPDX-FileCopyrightText: 2026 Core Devices LLC
 #
 # Build a GNU toolchain bundled with the SDK (binutils, GCC with libgcc,
-# GDB; no C library, picolibc is built on top by build-picolibc.sh) with
-# crosstool-ng, for the host it runs on.
+# GDB with Python; no C library, picolibc is built on top by
+# build-picolibc.sh) with crosstool-ng, for the host it runs on.
+#
+# GDB links against a relocatable CPython installed in the toolchain's
+# python/ directory, found through a relative rpath, so it does not depend
+# on the host's Python.
 #
 # The crosstool-ng configuration is toolchains/<target>.defconfig plus the
 # versions and multilibs in versions.sh. Local GCC patches come from
@@ -117,6 +121,7 @@ arm_multilib_patch() {
 
 key_inputs() {
     printf 'crosstool-ng %s\n' "${CROSSTOOL_NG_VERSION}"
+    gdb_python_url "${OS}" "${ARCH}"
     config_fragment
     [ "${TARGET#arm-}" != "${TARGET}" ] && arm_multilib_patch
     cat "${ROOT_DIR}"/patches/gcc/"${GCC_VERSION}"/*.patch 2>/dev/null || true
@@ -181,9 +186,26 @@ if [ "${TARGET#arm-}" != "${TARGET}" ]; then
     arm_multilib_patch > "${PATCH_DIR}/gcc/${GCC_VERSION}/9000-arm-multilib-required.patch"
 fi
 
+# GDB's Python, trimmed of what GDB does not use (Tk, IDLE, pip).
+python_archive="${WORK_DIR}/$(basename "$(gdb_python_url "${OS}" "${ARCH}")")"
+download_cached "$(gdb_python_url "${OS}" "${ARCH}")" "${python_archive}" "${CACHE_DIR}"
+[ "$(sha256_stdin < "${python_archive}")" = "$(gdb_python_sha256 "${OS}" "${ARCH}")" ] \
+    || die "Python archive checksum mismatch"
+PYTHON_DIR="${PREFIX}/python"
+extract_archive "${python_archive}" "${PYTHON_DIR}" 1
+rm -rf "${PYTHON_DIR}"/bin/idle* "${PYTHON_DIR}"/bin/pip* \
+    "${PYTHON_DIR}"/lib/itcl* "${PYTHON_DIR}"/lib/libtcl* "${PYTHON_DIR}"/lib/tcl* \
+    "${PYTHON_DIR}"/lib/thread* "${PYTHON_DIR}"/lib/tk* \
+    "${PYTHON_DIR}"/lib/python3.*/{tkinter,idlelib,turtledemo,ensurepip} \
+    "${PYTHON_DIR}"/lib/python3.*/lib-dynload/_tkinter* \
+    "${PYTHON_DIR}"/lib/python3.*/site-packages/pip*
+
 {
     config_fragment
     printf 'CT_PREFIX_DIR="%s"\n' "${PREFIX}"
+    printf '# CT_RM_RF_PREFIX_DIR is not set\n'
+    printf 'CT_GDB_CROSS_PYTHON=y\nCT_GDB_CROSS_PYTHON_BINARY="%s"\n' "${PYTHON_DIR}/bin/python3"
+    printf 'CT_EXTRA_LDFLAGS_FOR_HOST="-L%s"\n' "${PYTHON_DIR}/lib"
     printf 'CT_LOCAL_TARBALLS_DIR="%s"\n' "${SRC_CACHE}"
     printf 'CT_SAVE_TARBALLS=y\n'
     # GNU mirrors first: some upstream sites serve CI runners an error
@@ -223,6 +245,26 @@ cp "${BUILD_DIR}/.config" "${PREFIX}/crosstool-ng.config"
 
 "${PREFIX}/bin/${TARGET}-gcc" --version > /dev/null || die "built gcc does not run"
 [ -d "$("${PREFIX}/bin/${TARGET}-gcc" -print-sysroot)" ] || die "built gcc has no sysroot"
+
+# GDB finds the bundled libpython relative to itself.
+gdb_bin="${PREFIX}/bin/${TARGET}-gdb"
+case "${OS}" in
+    darwin)
+        install_name_tool -add_rpath @loader_path/../python/lib "${gdb_bin}"
+        codesign --force --sign - "${gdb_bin}"
+        otool -L "${gdb_bin}" | grep -q '@rpath/libpython' \
+            || die "gdb does not link libpython through its rpath"
+        ;;
+    linux)
+        require_cmd patchelf
+        # shellcheck disable=SC2016 # $ORIGIN is for the dynamic loader
+        patchelf --set-rpath '$ORIGIN/../python/lib' "${gdb_bin}"
+        ;;
+esac
+gdb_python="$(env -i PATH=/usr/bin:/bin HOME=/nonexistent "${gdb_bin}" -nx -batch \
+    -ex 'python import sys; print(sys.version.split()[0])' 2>&1)" || true
+[ "${gdb_python}" = "${GDB_PYTHON_VERSION}" ] \
+    || die "gdb's Python does not work: ${gdb_python}"
 
 log_info "Creating ${OUT_DIR}/${ARCHIVE_NAME}"
 tar --create --xz --file "${OUT_DIR}/${ARCHIVE_NAME}" --directory "${WORK_DIR}" "${PKG_NAME}"

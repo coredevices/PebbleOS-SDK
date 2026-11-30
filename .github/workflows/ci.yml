@@ -132,6 +132,16 @@ jobs:
             $cc -specs=picolibc.specs --oslib=semihost smoke.c -o smoke.elf
           done
 
+      - name: GDB runs its bundled Python
+        run: |
+          PREFIX=${{ runner.temp }}/sdk-prefix
+          for t in arm-pebbleos-eabi riscv64-pebbleos-elf; do
+            gdb="$PREFIX/$t/bin/$t-gdb"
+            if [ "${{ matrix.os }}" = darwin ]; then otool -L "$gdb"; else ldd "$gdb"; fi
+            (cd / && env -i PATH=/usr/bin:/bin "$gdb" -nx -batch \
+              -ex 'python import sys; print(sys.version)')
+          done
+
       - name: Test --force re-install
         run: |
           PREFIX=${{ runner.temp }}/sdk-prefix

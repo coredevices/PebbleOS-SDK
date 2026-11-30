@@ -103,7 +103,9 @@ builds each one on its host with crosstool-ng (`CROSSTOOL_NG_VERSION`)
 from `toolchains/<target>.defconfig`, with the GCC, binutils and GDB
 versions and the multilibs from `versions.sh`, and GCC patches from
 `patches/gcc/<version>/`. They carry no C library: picolibc is overlaid
-on them.
+on them. GDB is built with Python, linked against a relocatable CPython
+(`GDB_PYTHON_VERSION`) shipped in each toolchain's `python/` directory,
+so it does not depend on the host's Python.
 
 - `arm-pebbleos-eabi`: `ARM_MULTILIBS`, the Cortex-M cores PebbleOS
   builds for (GCC's `rmprofile` matching, trimmed to those multilibs).
@@ -218,6 +220,6 @@ Copyright 2026 Core Devices LLC.
 
 This project's source is licensed under the [Apache License, Version 2.0](LICENSE)
 (`SPDX-License-Identifier: Apache-2.0`). The third-party tools the SDK
-builds or downloads and bundles (GCC, binutils, GDB, picolibc, Pebble
-QEMU, sftool) remain under their respective upstream licenses; their
+builds or downloads and bundles (GCC, binutils, GDB, CPython, picolibc,
+Pebble QEMU, sftool) remain under their respective upstream licenses; their
 license texts ship inside each component's archive.
