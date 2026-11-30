@@ -22,7 +22,7 @@ PLATFORMS=(
     "linux aarch64"
     "darwin aarch64"
 )
-URL_FNS=(crosstool_ng_url arm_gnu_toolchain_url qemu_url sftool_url)
+URL_FNS=(crosstool_ng_url qemu_url sftool_url)
 
 failed=0
 for fn in "${URL_FNS[@]}"; do

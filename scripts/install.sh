@@ -88,7 +88,7 @@ fi
 mkdir -p "${PREFIX}"
 
 # Extract each component. `overlay` components extract on top of a
-# previously installed one (e.g. picolibc into the ARM toolchain sysroot),
+# previously installed one (e.g. picolibc into a toolchain sysroot),
 # so they must not wipe the destination.
 while IFS=: read -r name url_fn dest_subdir strip mode; do
     [ -n "${name}" ] || continue
@@ -124,7 +124,7 @@ cat > "${ENV_FILE}" <<'EOF'
 #   . ~/pebbleos-sdk-<version>/env.sh
 _pebbleos_sdk_root="$(cd "$(dirname -- "${BASH_SOURCE:-$0}")" && pwd)"
 export PEBBLEOS_SDK_ROOT="${_pebbleos_sdk_root}"
-export PATH="${_pebbleos_sdk_root}/arm-none-eabi/bin:${_pebbleos_sdk_root}/qemu/bin:${_pebbleos_sdk_root}/sftool:${PATH}"
+export PATH="${_pebbleos_sdk_root}/arm-pebbleos-eabi/bin:${_pebbleos_sdk_root}/riscv64-pebbleos-elf/bin:${_pebbleos_sdk_root}/qemu/bin:${_pebbleos_sdk_root}/sftool:${PATH}"
 unset _pebbleos_sdk_root
 EOF
 
@@ -133,7 +133,10 @@ cat > "${PREFIX}/.sdk-info" <<EOF
 sdk_version=${BUNDLE_SDK_VERSION}
 os=${BUNDLE_OS}
 arch=${BUNDLE_ARCH}
-arm_gnu_toolchain_version=${ARM_GNU_TOOLCHAIN_VERSION}
+toolchain_version=${TOOLCHAIN_VERSION}
+gcc_version=${GCC_VERSION}
+binutils_version=${BINUTILS_VERSION}
+gdb_version=${GDB_VERSION}
 picolibc_version=${PICOLIBC_VERSION}
 qemu_version=${QEMU_VERSION}
 sftool_version=${SFTOOL_VERSION}

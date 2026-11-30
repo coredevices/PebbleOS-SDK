@@ -98,32 +98,12 @@ ${RISCV_TARGET}:riscv_toolchain_archive:RISCV_MULTILIBS
 EOF
 }
 
-# ---- ARM GNU Toolchain (arm-none-eabi) -------------------------------------
-# https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads
-
-ARM_GNU_TOOLCHAIN_VERSION="15.2.rel1"
-
-arm_gnu_toolchain_url() {
-    local os="$1" arch="$2"
-    local v="${ARM_GNU_TOOLCHAIN_VERSION}"
-    local base="https://developer.arm.com/-/media/Files/downloads/gnu/${v}/binrel"
-    local host
-    case "${os}/${arch}" in
-        linux/x86_64)   host="x86_64" ;;
-        linux/aarch64)  host="aarch64" ;;
-        darwin/aarch64) host="darwin-arm64" ;;
-        *) return 1 ;;
-    esac
-    printf '%s/arm-gnu-toolchain-%s-%s-arm-none-eabi.tar.xz\n' "${base}" "${v}" "${host}"
-}
-
 # ---- picolibc --------------------------------------------------------------
 # Not downloaded: scripts/build-picolibc.sh compiles picolibc from upstream
-# source at PICOLIBC_COMMIT (plus patches/picolibc/) during the bundle
-# build, and the result is packed into the SDK bundle like any other
-# component. Target (arm-none-eabi) code only, so every host platform
-# bundles the same archive; its name embeds the ARM toolchain version it
-# was built against.
+# source at PICOLIBC_COMMIT (plus patches/picolibc/) once per toolchain, for
+# all of its multilibs, and each result is packed into the SDK bundle like
+# any other component. Target code only, so every host platform bundles
+# the same archives; their names embed the toolchain they were built for.
 
 # <upstream release>-pebble<n>; bump the -pebble suffix when the pinned
 # commit, patches, or build options change.
@@ -133,9 +113,17 @@ PICOLIBC_VERSION="1.8.11-pebble4"
 # shellcheck disable=SC2034 # consumed by scripts/build-picolibc.sh
 PICOLIBC_COMMIT="2cb62b35aaf461e730860cb7ecc31c51b9848d78"
 
-picolibc_archive() {
+picolibc_arm_archive() {
     # (os, arch) args accepted for manifest-loop symmetry; host-independent.
-    printf 'picolibc-%s-%s.tar.gz\n' "${PICOLIBC_VERSION}" "${ARM_GNU_TOOLCHAIN_VERSION}"
+    printf 'picolibc-%s-%s-%s.tar.gz\n' "${PICOLIBC_VERSION}" "${ARM_TARGET}" "${TOOLCHAIN_VERSION}"
+}
+
+# Toolchains picolibc is built for.
+# Each entry: <target>:<toolchain-archive-fn>:<archive-fn>
+picolibc_targets() {
+    cat <<EOF
+${ARM_TARGET}:arm_toolchain_archive:picolibc_arm_archive
+EOF
 }
 
 # ---- Pebble QEMU -----------------------------------------------------------
@@ -190,26 +178,26 @@ sftool_url() {
 # Each entry: <name>:<url-fn>:<dest-subdir>:<strip-components>[:<mode>]
 # - name:             component identifier
 # - url-fn:           shell function returning the download URL given (os, arch);
-#                     picolibc is compiled rather than downloaded, so its
-#                     function returns the bare archive name (the installer
-#                     only needs the basename)
+#                     compiled components (toolchains, picolibc) return the
+#                     bare archive name instead (the installer only needs
+#                     the basename)
 # - dest-subdir:      install path under the SDK prefix
 # - strip-components: argument passed to `tar --strip-components` (per-archive
-#                     layout: ARM toolchain wraps everything in a versioned
+#                     layout: toolchains wrap everything in a versioned
 #                     directory, QEMU has `./bin/...`, sftool is a bare binary)
 # - mode:             empty for a fresh install into dest-subdir; `overlay` to
 #                     extract on top of an already-installed component (order
 #                     matters: an overlay must follow the entry it extends)
 #
-# picolibc overlays the ARM toolchain: picolibc.specs installs next to libgcc
-# (lib/gcc/arm-none-eabi/<ver>/) and the headers/libs under the
-# arm-none-eabi/picolibc/ sysroot subtree, so that
-# `arm-none-eabi-gcc -specs=picolibc.specs` works out of the box.
+# picolibc overlays each toolchain: picolibc.specs installs next to libgcc
+# (lib/gcc/<target>/<ver>/) and the headers/libs in the toolchain sysroot,
+# so that `<target>-gcc -specs=picolibc.specs` works out of the box.
 
 sdk_components() {
     cat <<'EOF'
-arm-none-eabi:arm_gnu_toolchain_url:arm-none-eabi:1
-picolibc:picolibc_archive:arm-none-eabi:1:overlay
+arm-pebbleos-eabi:arm_toolchain_archive:arm-pebbleos-eabi:1
+picolibc-arm:picolibc_arm_archive:arm-pebbleos-eabi:1:overlay
+riscv64-pebbleos-elf:riscv_toolchain_archive:riscv64-pebbleos-elf:1
 qemu:qemu_url:qemu:1
 sftool:sftool_url:sftool:0
 EOF

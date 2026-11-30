@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Core Devices LLC
+
+# Builds the toolchains, the picolibc overlays and the bundles for every
+# host; shared by the ci and release workflows. Artifacts:
+# toolchain-<target>-<os>-<arch>, picolibc-<target>, bundle-<os>-<arch>.
+
+name: build
+
+on:
+  workflow_call:
+    inputs:
+      retention-days:
+        type: number
+        default: 7
+
+permissions:
+  contents: read
+
+jobs:
+  # ---- toolchains (crosstool-ng, one per target and host) ------------------
+  # Each takes long to build: the cache keeps the built archive, keyed by
+  # its full configuration inside build-toolchain.sh, so a run only
+  # rebuilds a toolchain whose configuration changed.
+  toolchain-linux:
+    name: toolchain ${{ matrix.target }} (linux-${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    # glibc 2.28 keeps the toolchain runnable on older distributions.
+    container: almalinux:8
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [arm-pebbleos-eabi, riscv64-pebbleos-elf]
+        arch: [x86_64, aarch64]
+        include:
+          - { arch: x86_64,  runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - name: Install build tools
+        run: |
+          dnf install -y dnf-plugins-core
+          dnf config-manager --set-enabled powertools
+          dnf install -y autoconf automake bison bzip2 diffutils file \
+            findutils flex gawk gcc gcc-c++ git help2man libtool make \
+            ncurses-devel patch python3 rsync tar texinfo unzip wget which xz
+
+      - uses: actions/checkout@v6
+
+      - name: Cache toolchain build
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pebbleos-sdk-toolchain
+          key: toolchain-${{ matrix.target }}-linux-${{ matrix.arch }}-${{ hashFiles('versions.sh', 'toolchains/**', 'patches/gcc/**', 'scripts/build-toolchain.sh') }}
+          restore-keys: toolchain-${{ matrix.target }}-linux-${{ matrix.arch }}-
+
+      - name: Build toolchain
+        run: |
+          ./scripts/build-toolchain.sh --target ${{ matrix.target }} \
+            --cache-dir ~/.cache/pebbleos-sdk-toolchain --work-dir /tmp/ctng
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: toolchain-${{ matrix.target }}-linux-${{ matrix.arch }}
+          path: dist/${{ matrix.target }}-*.tar.xz
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+
+  toolchain-darwin:
+    name: toolchain ${{ matrix.target }} (darwin-aarch64)
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [arm-pebbleos-eabi, riscv64-pebbleos-elf]
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install build tools
+        run: |
+          brew install autoconf automake bash binutils coreutils findutils \
+            gawk gnu-sed gnu-tar gpatch grep help2man libtool make texinfo
+
+      # crosstool-ng needs a case-sensitive file system.
+      - name: Create build volume
+        run: |
+          hdiutil create -size 40g -type SPARSE -fs "Case-sensitive APFS" \
+            -volname ctng "$RUNNER_TEMP/ctng.sparseimage"
+          hdiutil attach "$RUNNER_TEMP/ctng.sparseimage" \
+            -mountpoint "$RUNNER_TEMP/ctng" -nobrowse
+
+      - name: Cache toolchain build
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pebbleos-sdk-toolchain
+          key: toolchain-${{ matrix.target }}-darwin-aarch64-${{ hashFiles('versions.sh', 'toolchains/**', 'patches/gcc/**', 'scripts/build-toolchain.sh') }}
+          restore-keys: toolchain-${{ matrix.target }}-darwin-aarch64-
+
+      - name: Build toolchain
+        run: |
+          ./scripts/build-toolchain.sh --target ${{ matrix.target }} \
+            --cache-dir ~/.cache/pebbleos-sdk-toolchain \
+            --work-dir "$RUNNER_TEMP/ctng/work"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: toolchain-${{ matrix.target }}-darwin-aarch64
+          path: dist/${{ matrix.target }}-*.tar.xz
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+
+  # ---- picolibc overlays (host-independent, built once per toolchain) ------
+  picolibc:
+    name: picolibc ${{ matrix.target }}
+    needs: toolchain-linux
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [arm-pebbleos-eabi]
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson ninja-build
+
+      - name: Download toolchain
+        uses: actions/download-artifact@v8
+        with:
+          name: toolchain-${{ matrix.target }}-linux-x86_64
+          path: toolchain-dist
+
+      # The cached overlay is keyed by picolibc version and commit, patches,
+      # and the toolchain's version and multilibs (see build-picolibc.sh).
+      - name: Cache picolibc build
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pebbleos-sdk-picolibc
+          key: picolibc-${{ matrix.target }}-${{ hashFiles('versions.sh', 'scripts/build-picolibc.sh', 'patches/picolibc/**', 'toolchains/**', 'patches/gcc/**') }}
+          restore-keys: picolibc-${{ matrix.target }}-
+
+      - name: Build overlay
+        run: |
+          ./scripts/build-picolibc.sh --target ${{ matrix.target }} \
+            --cache-dir ~/.cache/pebbleos-sdk-picolibc \
+            --toolchain-archive toolchain-dist/${{ matrix.target }}-*.tar.xz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: picolibc-${{ matrix.target }}
+          path: dist/picolibc-*.tar.gz
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+
+  # ---- bundles ---------------------------------------------------------------
+  bundle:
+    name: bundle ${{ matrix.os }}-${{ matrix.arch }}
+    needs: [toolchain-linux, toolchain-darwin, picolibc]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux,  arch: x86_64  }
+          - { os: linux,  arch: aarch64 }
+          - { os: darwin, arch: aarch64 }
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Cache component downloads
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pebbleos-sdk-build
+          key: components-${{ runner.os }}-${{ hashFiles('versions.sh') }}
+          restore-keys: components-${{ runner.os }}-
+
+      - name: Download toolchains
+        uses: actions/download-artifact@v8
+        with:
+          pattern: toolchain-*-${{ matrix.os }}-${{ matrix.arch }}
+          merge-multiple: true
+          path: prebuilt
+
+      - name: Download picolibc overlays
+        uses: actions/download-artifact@v8
+        with:
+          pattern: picolibc-*
+          merge-multiple: true
+          path: prebuilt
+
+      - name: Build bundle
+        run: |
+          mkdir -p ~/.cache/pebbleos-sdk-build
+          prebuilt=()
+          for f in prebuilt/*.tar.*; do prebuilt+=(--prebuilt "$f"); done
+          ./scripts/build-bundle.sh \
+            --os ${{ matrix.os }} \
+            --arch ${{ matrix.arch }} \
+            --cache-dir ~/.cache/pebbleos-sdk-build \
+            "${prebuilt[@]}"
+
+      - name: Inspect bundle
+        run: |
+          ls -lh dist/
+          tar -tzf dist/pebbleos-sdk-*-${{ matrix.os }}-${{ matrix.arch }}.tar.gz \
+            | head -20
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            dist/pebbleos-sdk-*-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+            dist/pebbleos-sdk-*-${{ matrix.os }}-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}

@@ -2,25 +2,26 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Core Devices LLC
 #
-# Build the picolibc toolchain overlay bundled with the SDK (invoked by
-# build-bundle.sh; see picolibc_archive in versions.sh).
+# Build a picolibc toolchain overlay bundled with the SDK (invoked by
+# build-bundle.sh; see picolibc_targets in versions.sh).
 #
 # Builds picolibc at PICOLIBC_COMMIT (plus patches/picolibc/*.patch) for
-# every toolchain multilib, installs into the toolchain sysroot layout,
-# packages the result, and smoke-tests it against a pristine toolchain
-# tree. The pinned ARM GNU Toolchain comes from --toolchain-archive (the
-# bundle build passes the archive it already downloaded) or is downloaded
-# for the host. With --cache-dir, a finished overlay is cached (keyed by
-# picolibc version, toolchain version, and pinned commit) and reused on
-# later runs, so only the first build after a bump pays the ~15 min cost.
+# every multilib of the --target toolchain, installs into the toolchain
+# sysroot layout, packages the result, and smoke-tests it against a
+# pristine toolchain tree. The toolchain comes from --toolchain-archive
+# (the bundle build passes the one it already has) or is built for the
+# host with build-toolchain.sh. With --cache-dir, a finished overlay is
+# cached (keyed by picolibc version and commit, patches, and the
+# toolchain's version and multilibs) and reused on later runs.
 #
-# Output: dist/picolibc-<version>-<toolchain-version>.tar.gz — an overlay
-# rooted at the toolchain install dir (extract with --strip-components=1),
-# providing picolibc.specs next to libgcc (lib/gcc/arm-none-eabi/<ver>/) so
-# that `arm-none-eabi-gcc -specs=picolibc.specs` works out of the box —
-# which is also how the PebbleOS build discovers the pre-built libc
-# (`arm-none-eabi-gcc -print-file-name=picolibc.specs`) — plus the
-# headers/libs under the arm-none-eabi/picolibc/ sysroot subtree.
+# Output: dist/<archive> (see picolibc_targets) — an overlay rooted at the
+# toolchain install dir (extract with --strip-components=1), providing
+# picolibc.specs next to libgcc (lib/gcc/<target>/<ver>/) so that
+# `<target>-gcc -specs=picolibc.specs` works out of the box — which is
+# also how the PebbleOS build discovers the pre-built libc
+# (`<target>-gcc -print-file-name=picolibc.specs`) — plus the
+# headers and libs in the toolchain sysroot, where gcc also finds them
+# without the specs, as the toolchain's C library.
 #
 # Build options match the PebbleOS firmware ABI: C99 formatted I/O with
 # long-long support (the firmware printf contract), no thread-local storage
@@ -43,29 +44,27 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--out <dir>] [--cache-dir <dir>] [--toolchain-archive <file>]
+Usage: $(basename "$0") --target <target> [--out <dir>] [--cache-dir <dir>] [--toolchain-archive <file>]
 
-Builds dist/picolibc-${PICOLIBC_VERSION}-${ARM_GNU_TOOLCHAIN_VERSION}.tar.gz.
-
-Builds all toolchain multilibs — expect a long build (~15 min on a fast
-machine) unless --cache-dir already holds a matching overlay. Requires
-meson, ninja, and git on PATH.
+Builds the picolibc overlay for a toolchain into dist/. Requires meson,
+ninja, and git on PATH.
 
 Options:
+  --target TARGET   One of: $(picolibc_targets | cut -d: -f1 | tr '\n' ' ')
   --out DIR         Output directory (default: ${ROOT_DIR}/dist)
-  --cache-dir DIR   Cache the toolchain download and the built overlay in
-                    DIR (same cache as build-bundle.sh --cache-dir)
+  --cache-dir DIR   Cache the toolchain and the built overlay in DIR (same
+                    cache as build-bundle.sh --cache-dir)
   --toolchain-archive FILE
-                    Use an already-downloaded ARM toolchain archive (must
-                    be the pinned version for this host) instead of
-                    downloading one
+                    Use this host's already-built toolchain archive (see
+                    build-toolchain.sh) instead of building one
   -h, --help        Show this help
 EOF
 }
 
-OUT_DIR="${ROOT_DIR}/dist"; CACHE_DIR=""; TOOLCHAIN_ARCHIVE=""
+TARGET=""; OUT_DIR="${ROOT_DIR}/dist"; CACHE_DIR=""; TOOLCHAIN_ARCHIVE=""
 while [ $# -gt 0 ]; do
     case "$1" in
+        --target)            TARGET="$2"; shift 2 ;;
         --out)               OUT_DIR="$2"; shift 2 ;;
         --cache-dir)         CACHE_DIR="$2"; shift 2 ;;
         --toolchain-archive) TOOLCHAIN_ARCHIVE="$2"; shift 2 ;;
@@ -75,31 +74,38 @@ while [ $# -gt 0 ]; do
 done
 [ -n "${CACHE_DIR}" ] && mkdir -p "${CACHE_DIR}"
 
-require_cmd git tar
+toolchain_fn=""; archive_fn=""
+while IFS=: read -r t tc_fn arc_fn; do
+    [ "${t}" = "${TARGET}" ] || continue
+    toolchain_fn="${tc_fn}"; archive_fn="${arc_fn}"
+done < <(picolibc_targets)
+[ -n "${archive_fn}" ] || die "unknown target: ${TARGET:-<none>} (see --help)"
+
+# Target specifics: meson cpu_family of the default multilib, and the arch
+# flags the smoke test links with, one PebbleOS core each.
+case "${TARGET}" in
+    arm-*)
+        CPU_FAMILY="arm"
+        SMOKE_FLAGS=(
+            "-mthumb -mcpu=cortex-m4"
+            "-mthumb -mcpu=cortex-m4 -mfloat-abi=softfp -mfpu=fpv4-sp-d16"
+            "-mthumb -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16"
+            "-mthumb -mcpu=cortex-m7 -mfloat-abi=hard -mfpu=fpv5-d16"
+            "-mthumb -mcpu=cortex-m33+nofp+nodsp"
+            "-mthumb -mcpu=cortex-m33 -mfloat-abi=hard -mfpu=fpv5-sp-d16"
+            "-mthumb -mcpu=star-mc1 -mfloat-abi=softfp -mfpu=fpv5-sp-d16"
+        )
+        ;;
+    *) die "no build settings for target: ${TARGET}" ;;
+esac
+
+require_cmd git tar meson ninja
 mkdir -p "${OUT_DIR}"
+OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
 
 OS="$(detect_os)"; ARCH="$(detect_arch)"
-
-# ---- check the overlay cache -------------------------------------------------
-
-ARCHIVE_NAME="$(picolibc_archive "${OS}" "${ARCH}")"
+ARCHIVE_NAME="$("${archive_fn}" "${OS}" "${ARCH}")"
 TARBALL="${OUT_DIR}/${ARCHIVE_NAME}"
-
-# Cache key includes the pinned commit and the patch content, so a patch
-# edit invalidates cached overlays even without a version bump;
-# PICOLIBC_VERSION (in the archive name) covers build-option changes per
-# the bump policy in versions.sh.
-patches_hash="$(cat "${ROOT_DIR}"/patches/picolibc/*.patch 2>/dev/null | sha256_stdin | cut -c1-16)"
-overlay_cache_key="${ARCHIVE_NAME%.tar.gz}-${PICOLIBC_COMMIT}-${patches_hash}.tar.gz"
-if [ -n "${CACHE_DIR}" ] && [ -f "${CACHE_DIR}/${overlay_cache_key}" ]; then
-    log_info "Using cached overlay: ${CACHE_DIR}/${overlay_cache_key}"
-    cp "${CACHE_DIR}/${overlay_cache_key}" "${TARBALL}"
-    write_sha256 "${OUT_DIR}" "${ARCHIVE_NAME}"
-    log_ok "Overlay ready: ${TARBALL}"
-    exit 0
-fi
-
-require_cmd meson ninja
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
@@ -108,33 +114,47 @@ trap 'rm -rf "${WORK_DIR}"' EXIT
 # ${STAGING}${TOOLCHAIN} if ${TOOLCHAIN} is physical too.
 WORK_DIR="$(cd "${WORK_DIR}" && pwd -P)"
 
-# ---- fetch + extract the pinned toolchain ----------------------------------
-# The overlay is coupled to the exact toolchain release: the multilib set and
-# the specs/sysroot layout come from it. Always build against a pristine
-# archive of the pinned version, never a toolchain already on PATH.
+# ---- toolchain ----------------------------------------------------------------
+# The overlay is coupled to the exact toolchain: the multilib set and the
+# specs/sysroot layout come from it. Always build against a pristine
+# archive of it, never a toolchain already on PATH.
 
-url="$(arm_gnu_toolchain_url "${OS}" "${ARCH}")" \
-    || die "no toolchain URL for ${OS}/${ARCH}"
-filename="$(basename "${url}")"
+filename="$("${toolchain_fn}" "${OS}" "${ARCH}")"
 if [ -n "${TOOLCHAIN_ARCHIVE}" ]; then
     [ -f "${TOOLCHAIN_ARCHIVE}" ] \
         || die "toolchain archive not found: ${TOOLCHAIN_ARCHIVE}"
-    # The archive must be runnable on this host and match the pinned
-    # version — exactly the file arm_gnu_toolchain_url names for the host.
     [ "$(basename "${TOOLCHAIN_ARCHIVE}")" = "${filename}" ] \
         || die "toolchain archive $(basename "${TOOLCHAIN_ARCHIVE}") does not match expected ${filename}"
     archive="${TOOLCHAIN_ARCHIVE}"
 else
+    "${SCRIPT_DIR}/build-toolchain.sh" --target "${TARGET}" --out "${WORK_DIR}" \
+        ${CACHE_DIR:+--cache-dir "${CACHE_DIR}"}
     archive="${WORK_DIR}/${filename}"
-    download_cached "${url}" "${archive}" "${CACHE_DIR}"
 fi
 
 TOOLCHAIN="${WORK_DIR}/toolchain"
 log_info "Extracting toolchain"
 extract_archive "${archive}" "${TOOLCHAIN}" 1
 export PATH="${TOOLCHAIN}/bin:${PATH}"
-SYSROOT="${TOOLCHAIN}/arm-none-eabi"
-[ -x "${TOOLCHAIN}/bin/arm-none-eabi-gcc" ] || die "toolchain extraction failed"
+[ -x "${TOOLCHAIN}/bin/${TARGET}-gcc" ] || die "toolchain extraction failed"
+SYSROOT="$(cd "$("${TARGET}-gcc" -print-sysroot)" && pwd -P)"
+
+# ---- check the overlay cache -------------------------------------------------
+# Keyed by the pinned commit, the patches, this script, and the toolchain's
+# version and multilibs, so any of them changing invalidates cached overlays
+# even without a version bump.
+
+key="$({ cat "${ROOT_DIR}"/patches/picolibc/*.patch "${SCRIPT_DIR}/build-picolibc.sh" 2>/dev/null
+         "${TARGET}-gcc" --version | head -n1
+         "${TARGET}-gcc" -print-multi-lib; } | sha256_stdin | cut -c1-16)"
+overlay_cache_key="${ARCHIVE_NAME%.tar.gz}-${PICOLIBC_COMMIT}-${key}.tar.gz"
+if [ -n "${CACHE_DIR}" ] && [ -f "${CACHE_DIR}/${overlay_cache_key}" ]; then
+    log_info "Using cached overlay: ${CACHE_DIR}/${overlay_cache_key}"
+    cp "${CACHE_DIR}/${overlay_cache_key}" "${TARBALL}"
+    write_sha256 "${OUT_DIR}" "${ARCHIVE_NAME}"
+    log_ok "Overlay ready: ${TARBALL}"
+    exit 0
+fi
 
 # ---- fetch + patch picolibc at the pinned commit -----------------------------
 
@@ -158,19 +178,18 @@ done
 # -nostartfiles), and crt0 + semihosting make the overlay usable standalone.
 
 CROSS_FILE="${WORK_DIR}/cross.txt"
-cat > "${CROSS_FILE}" <<'EOF'
+cat > "${CROSS_FILE}" <<EOF
 [binaries]
-c = ['arm-none-eabi-gcc', '-nostdlib']
-cpp = ['arm-none-eabi-g++', '-nostdlib']
-ar = 'arm-none-eabi-ar'
-as = 'arm-none-eabi-as'
-nm = 'arm-none-eabi-nm'
-strip = 'arm-none-eabi-strip'
+c = ['${TARGET}-gcc', '-nostdlib']
+ar = '${TARGET}-ar'
+as = '${TARGET}-as'
+nm = '${TARGET}-nm'
+strip = '${TARGET}-strip'
 
 [host_machine]
 system = 'none'
-cpu_family = 'arm'
-cpu = 'arm'
+cpu_family = '${CPU_FAMILY}'
+cpu = '${CPU_FAMILY}'
 endian = 'little'
 
 [properties]
@@ -183,8 +202,8 @@ meson setup "${BUILD_DIR}" "${SRC_DIR}" \
     --cross-file "${CROSS_FILE}" \
     --buildtype minsize \
     --prefix "${SYSROOT}" \
-    -Dincludedir=picolibc/arm-none-eabi/include \
-    -Dlibdir=picolibc/arm-none-eabi/lib \
+    -Dincludedir=include \
+    -Dlibdir=lib \
     -Dsysroot-install=true \
     -Dtests=false \
     -Dio-long-long=true \
@@ -193,7 +212,7 @@ meson setup "${BUILD_DIR}" "${SRC_DIR}" \
     -Dfast-memfuncs=true \
     -Dstdio-locking=true
 
-log_info "Building picolibc (all multilibs — this takes a while)"
+log_info "Building picolibc for ${TARGET} (all multilibs — this takes a while)"
 ninja -C "${BUILD_DIR}"
 
 STAGING="${WORK_DIR}/staging"
@@ -220,8 +239,8 @@ mv "${STAGED_ROOT}" "${PKG_DIR}/${PKG_NAME}"
 # meson stages a few empty dirs (e.g. bin/); keep the overlay to real files.
 find "${PKG_DIR}" -type d -empty -delete
 # Ship the upstream license text alongside the installed headers/libs.
-cp "${SRC_DIR}/COPYING.picolibc" \
-    "${PKG_DIR}/${PKG_NAME}/arm-none-eabi/picolibc/COPYING.picolibc"
+mkdir -p "${PKG_DIR}/${PKG_NAME}/share/doc/picolibc"
+cp "${SRC_DIR}/COPYING.picolibc" "${PKG_DIR}/${PKG_NAME}/share/doc/picolibc/"
 
 log_info "Creating ${TARBALL}"
 tar --create --gzip --file "${TARBALL}" --directory "${PKG_DIR}" "${PKG_NAME}"
@@ -230,13 +249,13 @@ write_sha256 "${OUT_DIR}" "${ARCHIVE_NAME}"
 # ---- smoke test ---------------------------------------------------------------
 # Overlay the produced archive onto the pristine toolchain tree (exactly
 # what install.sh does) and verify the contract PebbleOS relies on: gcc
-# finds picolibc.specs, time_t is 32-bit, and a program links for every
-# (cpu, float-abi) combination the firmware targets.
+# finds picolibc.specs, time_t is long (32-bit on the firmware targets),
+# and a program links for every core the firmware targets.
 
 log_info "Smoke-testing overlay"
 tar --extract --gzip --file "${TARBALL}" --directory "${TOOLCHAIN}" --strip-components=1
 
-specs="$(arm-none-eabi-gcc -print-file-name=picolibc.specs)"
+specs="$("${TARGET}-gcc" -print-file-name=picolibc.specs)"
 if [ "${specs}" = "picolibc.specs" ] || [ ! -f "${specs}" ]; then
     die "gcc does not find picolibc.specs after overlay"
 fi
@@ -244,7 +263,7 @@ fi
 cat > "${WORK_DIR}/smoke.c" <<'EOF'
 #include <stdio.h>
 #include <time.h>
-_Static_assert(sizeof(time_t) == 4, "time_t must be 32-bit");
+_Static_assert(sizeof(time_t) == sizeof(long), "time_t must be long");
 int main(void) {
     printf("%lld %ld\n", 1LL << 40, (long)time(NULL));
     return 0;
@@ -252,19 +271,14 @@ int main(void) {
 EOF
 # --oslib/--crt0=semihost stand in for the stdout/gettimeofday the firmware
 # provides itself; without an oslib picolibc leaves those to the program.
-# Targets mirror the firmware: nRF52 (cortex-m4, softfp fpv4), SF32LB52
-# (star-mc1, softfp fpv5), and the soft-float QEMU variants.
-for flags in \
-    "-mcpu=cortex-m4" \
-    "-mcpu=cortex-m4 -mfloat-abi=softfp -mfpu=fpv4-sp-d16" \
-    "-mcpu=star-mc1 -mfloat-abi=softfp -mfpu=fpv5-sp-d16" \
-    "-mcpu=cortex-m33+nofp+nodsp"; do
+for flags in "${SMOKE_FLAGS[@]}"; do
     # shellcheck disable=SC2086 # flags is a list on purpose
-    arm-none-eabi-gcc -mthumb ${flags} -specs=picolibc.specs \
+    "${TARGET}-gcc" ${flags} -specs=picolibc.specs \
         --oslib=semihost --crt0=semihost \
         "${WORK_DIR}/smoke.c" -o "${WORK_DIR}/smoke.elf" \
         || die "smoke link failed for: ${flags}"
-    log_ok "links with ${flags}"
+    # shellcheck disable=SC2086
+    log_ok "links with ${flags:-no flags} ($("${TARGET}-gcc" ${flags} -print-multi-directory))"
 done
 
 # Cache only a smoke-tested overlay.
