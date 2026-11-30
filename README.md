@@ -79,7 +79,7 @@ cd pebbleos-sdk-<version>-<os>-<arch>
 ```
 ~/pebbleos-sdk-<version>/
 ├── arm-pebbleos-eabi/     # Arm toolchain + picolibc overlay
-├── riscv64-pebbleos-elf/  # RISC-V toolchain
+├── riscv64-pebbleos-elf/  # RISC-V toolchain + picolibc overlay
 ├── qemu/                  # Pebble QEMU
 ├── sftool/                # sftool binary
 ├── env.sh                 # source this to put tools on PATH

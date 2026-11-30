@@ -118,11 +118,16 @@ picolibc_arm_archive() {
     printf 'picolibc-%s-%s-%s.tar.gz\n' "${PICOLIBC_VERSION}" "${ARM_TARGET}" "${TOOLCHAIN_VERSION}"
 }
 
+picolibc_riscv_archive() {
+    printf 'picolibc-%s-%s-%s.tar.gz\n' "${PICOLIBC_VERSION}" "${RISCV_TARGET}" "${TOOLCHAIN_VERSION}"
+}
+
 # Toolchains picolibc is built for.
 # Each entry: <target>:<toolchain-archive-fn>:<archive-fn>
 picolibc_targets() {
     cat <<EOF
 ${ARM_TARGET}:arm_toolchain_archive:picolibc_arm_archive
+${RISCV_TARGET}:riscv_toolchain_archive:picolibc_riscv_archive
 EOF
 }
 
@@ -198,6 +203,7 @@ sdk_components() {
 arm-pebbleos-eabi:arm_toolchain_archive:arm-pebbleos-eabi:1
 picolibc-arm:picolibc_arm_archive:arm-pebbleos-eabi:1:overlay
 riscv64-pebbleos-elf:riscv_toolchain_archive:riscv64-pebbleos-elf:1
+picolibc-riscv:picolibc_riscv_archive:riscv64-pebbleos-elf:1:overlay
 qemu:qemu_url:qemu:1
 sftool:sftool_url:sftool:0
 EOF

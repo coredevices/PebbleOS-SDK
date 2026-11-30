@@ -125,8 +125,8 @@ jobs:
           #include <stdio.h>
           int main(void) { printf("%d\n", 42); return 0; }
           EOF
-          riscv64-pebbleos-elf-gcc --version | head -n1
-          for cc in "arm-pebbleos-eabi-gcc -mthumb -mcpu=cortex-m33 -mfloat-abi=hard -mfpu=fpv5-sp-d16"; do
+          for cc in "arm-pebbleos-eabi-gcc -mthumb -mcpu=cortex-m33 -mfloat-abi=hard -mfpu=fpv5-sp-d16" \
+                    "riscv64-pebbleos-elf-gcc -march=rv32emc_zicsr_zifencei -mabi=ilp32e"; do
             $cc --version | head -n1
             $cc -print-multi-directory
             $cc -specs=picolibc.specs --oslib=semihost smoke.c -o smoke.elf

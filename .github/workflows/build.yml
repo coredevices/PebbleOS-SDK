@@ -115,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: [arm-pebbleos-eabi]
+        target: [arm-pebbleos-eabi, riscv64-pebbleos-elf]
     steps:
       - uses: actions/checkout@v6
 
