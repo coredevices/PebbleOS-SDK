@@ -38,11 +38,12 @@ jobs:
     steps:
       - name: Install build tools
         run: |
-          dnf install -y dnf-plugins-core
+          dnf install -y dnf-plugins-core epel-release
           dnf config-manager --set-enabled powertools
           dnf install -y autoconf automake bison bzip2 diffutils file \
             findutils flex gawk gcc gcc-c++ git help2man libtool make \
-            ncurses-devel patch python3 rsync tar texinfo unzip wget which xz
+            ncurses-devel patch patchelf python3 rsync tar texinfo unzip wget \
+            which xz
 
       - uses: actions/checkout@v6
 

@@ -40,8 +40,34 @@ BINUTILS_VERSION="2.45"
 GDB_VERSION="17.2"
 
 # <gcc version>-pebble<n>; bump the -pebble suffix when the crosstool-ng
-# version, a defconfig, the multilibs, or patches/gcc/ change.
+# version, a defconfig, the multilibs, patches/gcc/ or GDB's Python change.
 TOOLCHAIN_VERSION="${GCC_VERSION}-pebble1"
+
+# GDB's Python: a relocatable CPython build shipped inside each toolchain.
+# https://github.com/astral-sh/python-build-standalone/releases
+GDB_PYTHON_VERSION="3.13.18"
+GDB_PYTHON_RELEASE="20261124"
+
+gdb_python_url() {
+    local os="$1" arch="$2" triple
+    case "${os}/${arch}" in
+        linux/x86_64)   triple="x86_64-unknown-linux-gnu" ;;
+        linux/aarch64)  triple="aarch64-unknown-linux-gnu" ;;
+        darwin/aarch64) triple="aarch64-apple-darwin" ;;
+        *) return 1 ;;
+    esac
+    printf 'https://github.com/astral-sh/python-build-standalone/releases/download/%s/cpython-%s%%2B%s-%s-install_only_stripped.tar.gz\n' \
+        "${GDB_PYTHON_RELEASE}" "${GDB_PYTHON_VERSION}" "${GDB_PYTHON_RELEASE}" "${triple}"
+}
+
+gdb_python_sha256() {
+    case "$1/$2" in
+        linux/x86_64)   echo b56ceb4fc1d8f0c49b7bd4dc91cd176bad7b86a88b9fc509bae6b10b3ee36692 ;;
+        linux/aarch64)  echo 300d388cef58ff23f101e1a41512dc51db9adae136b138c61af9ae1b1d9703a7 ;;
+        darwin/aarch64) echo 296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967 ;;
+        *) return 1 ;;
+    esac
+}
 
 ARM_TARGET="arm-pebbleos-eabi"
 RISCV_TARGET="riscv64-pebbleos-elf"
