@@ -96,6 +96,15 @@ case "${TARGET}" in
             "-mthumb -mcpu=star-mc1 -mfloat-abi=softfp -mfpu=fpv5-sp-d16"
         )
         ;;
+    riscv*)
+        CPU_FAMILY="riscv64"
+        SMOKE_FLAGS=(
+            "-march=rv32emc_zicsr_zifencei -mabi=ilp32e -mcmodel=medany"
+            "-march=rv32imac_zicsr_zifencei -mabi=ilp32 -mcmodel=medany"
+            "-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mcmodel=medany"
+            ""
+        )
+        ;;
     *) die "no build settings for target: ${TARGET}" ;;
 esac
 
