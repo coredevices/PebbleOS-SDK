@@ -51,109 +51,23 @@ jobs:
       - uses: actions/checkout@v6
       - run: ./scripts/check-urls.sh
 
-  # ---- picolibc toolchain overlay (host-independent, built once) -----------
-  # Compiled from source once per run and shared with every bundle job via
-  # artifact; the same archive ends up inside all platform bundles.
-  picolibc:
-    name: build picolibc
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends meson ninja-build
-
-      # The cached overlay inside this dir is keyed by picolibc version,
-      # toolchain version, and pinned commit (see build-picolibc.sh), so a
-      # cache-warm run skips the ~15 min multilib build entirely.
-      - name: Cache picolibc build
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/pebbleos-sdk-picolibc
-          key: picolibc-${{ hashFiles('versions.sh', 'scripts/build-picolibc.sh', 'patches/picolibc/**') }}
-          restore-keys: picolibc-
-
-      - name: Build overlay
-        run: |
-          mkdir -p ~/.cache/pebbleos-sdk-picolibc
-          ./scripts/build-picolibc.sh --cache-dir ~/.cache/pebbleos-sdk-picolibc
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: picolibc
-          path: dist/picolibc-*.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
-  # ---- cross-platform bundle build (no upload) -----------------------------
-  cross-build:
-    name: build ${{ matrix.os }}-${{ matrix.arch }}
-    needs: picolibc
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: linux,  arch: x86_64  }
-          - { os: linux,  arch: aarch64 }
-          - { os: darwin, arch: aarch64 }
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Cache component downloads
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/pebbleos-sdk-build
-          key: components-${{ runner.os }}-${{ hashFiles('versions.sh') }}
-          restore-keys: components-${{ runner.os }}-
-
-      - name: Download picolibc overlay
-        uses: actions/download-artifact@v8
-        with:
-          name: picolibc
-          path: picolibc-dist
-
-      - name: Build bundle
-        run: |
-          mkdir -p ~/.cache/pebbleos-sdk-build
-          ./scripts/build-bundle.sh \
-            --os ${{ matrix.os }} \
-            --arch ${{ matrix.arch }} \
-            --cache-dir ~/.cache/pebbleos-sdk-build \
-            --picolibc picolibc-dist/picolibc-*.tar.gz
-
-      - name: Inspect bundle
-        run: |
-          set -eu
-          ls -lh dist/
-          tar -tzf dist/pebbleos-sdk-*-${{ matrix.os }}-${{ matrix.arch }}.tar.gz \
-            | head -20
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: bundle-${{ matrix.os }}-${{ matrix.arch }}
-          path: |
-            dist/pebbleos-sdk-*-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
-            dist/pebbleos-sdk-*-${{ matrix.os }}-${{ matrix.arch }}.tar.gz.sha256
-          if-no-files-found: error
-          retention-days: 7
+  # ---- toolchains, picolibc overlays and bundles ---------------------------
+  build:
+    uses: ./.github/workflows/build.yml
 
   # ---- end-to-end smoke test on real Linux + macOS hosts -------------------
   smoke:
     name: smoke install (${{ matrix.runner }})
-    needs: [picolibc, cross-build]
+    needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
           - { runner: ubuntu-latest, os: linux,  arch: x86_64  }
+          - { runner: ubuntu-24.04-arm, os: linux, arch: aarch64 }
           - { runner: macos-latest,  os: darwin, arch: aarch64 }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
-
       - name: Install qemu runtime dependencies (Linux)
         if: matrix.os == 'linux'
         run: |
@@ -165,27 +79,11 @@ jobs:
             libsdl2-dev libpixman-1-dev libglib2.0-dev libpng-dev \
             zlib1g-dev libasound2-dev libpulse-dev
 
-      - name: Cache component downloads
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/pebbleos-sdk-build
-          key: components-${{ runner.os }}-${{ hashFiles('versions.sh') }}
-          restore-keys: components-${{ runner.os }}-
-
-      - name: Download picolibc overlay
+      - name: Download bundle
         uses: actions/download-artifact@v8
         with:
-          name: picolibc
-          path: picolibc-dist
-
-      - name: Build host bundle
-        run: |
-          mkdir -p ~/.cache/pebbleos-sdk-build
-          ./scripts/build-bundle.sh \
-            --os ${{ matrix.os }} \
-            --arch ${{ matrix.arch }} \
-            --cache-dir ~/.cache/pebbleos-sdk-build \
-            --picolibc picolibc-dist/picolibc-*.tar.gz
+          name: bundle-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist
 
       - name: Extract bundle
         run: |
@@ -200,8 +98,8 @@ jobs:
             --defaults --prefix "$PREFIX"
           test -f "$PREFIX/.sdk-info"
           test -f "$PREFIX/env.sh"
-          test -x "$PREFIX/arm-none-eabi/bin/arm-none-eabi-gcc"
-          find "$PREFIX/arm-none-eabi/lib/gcc" -name picolibc.specs | grep -q .
+          test -x "$PREFIX/arm-pebbleos-eabi/bin/arm-pebbleos-eabi-gcc"
+          test -x "$PREFIX/riscv64-pebbleos-elf/bin/riscv64-pebbleos-elf-gcc"
           test -x "$PREFIX/qemu/bin/qemu-pebble"
           test -x "$PREFIX/sftool/sftool"
           cat "$PREFIX/.sdk-info"
@@ -210,7 +108,6 @@ jobs:
         run: |
           # shellcheck source=/dev/null
           . ${{ runner.temp }}/sdk-prefix/env.sh
-          arm-none-eabi-gcc --version
           sftool --version
           # macOS bundles qemu's runtime libs; Linux relies on system
           # packages (installed above). Either way --version must succeed
@@ -220,6 +117,20 @@ jobs:
           perl -e '$ENV{DYLD_FALLBACK_LIBRARY_PATH} = "/var/empty";
                    alarm 120; exec @ARGV or die "exec: $!"' \
             qemu-pebble --version
+
+      - name: Link with picolibc
+        run: |
+          . ${{ runner.temp }}/sdk-prefix/env.sh
+          cat > smoke.c <<'EOF'
+          #include <stdio.h>
+          int main(void) { printf("%d\n", 42); return 0; }
+          EOF
+          riscv64-pebbleos-elf-gcc --version | head -n1
+          for cc in "arm-pebbleos-eabi-gcc -mthumb -mcpu=cortex-m33 -mfloat-abi=hard -mfpu=fpv5-sp-d16"; do
+            $cc --version | head -n1
+            $cc -print-multi-directory
+            $cc -specs=picolibc.specs --oslib=semihost smoke.c -o smoke.elf
+          done
 
       - name: Test --force re-install
         run: |

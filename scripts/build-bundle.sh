@@ -21,7 +21,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--os <linux|darwin>] [--arch <x86_64|aarch64>] [--out <dir>] [--cache-dir <dir>] [--picolibc <file>]
+Usage: $(basename "$0") [--os <linux|darwin>] [--arch <x86_64|aarch64>] [--out <dir>] [--cache-dir <dir>] [--prebuilt <file>]...
 
 Builds dist/pebbleos-sdk-<version>-<os>-<arch>.tar.gz.
 
@@ -29,23 +29,23 @@ Options:
   --os ARG          Target OS (default: host OS)
   --arch ARG        Target architecture (default: host arch)
   --out DIR         Output directory (default: ${ROOT_DIR}/dist)
-  --cache-dir DIR   Cache downloaded component archives in DIR (reuse on
-                    rebuild). Cache is keyed by archive basename.
-  --picolibc FILE   Use a pre-built picolibc overlay archive (see
-                    scripts/build-picolibc.sh) instead of compiling it
-                    during the bundle build
+  --cache-dir DIR   Cache downloaded and built component archives in DIR
+                    (reuse on rebuild)
+  --prebuilt FILE   Use a pre-built toolchain (scripts/build-toolchain.sh)
+                    or picolibc overlay (scripts/build-picolibc.sh) archive
+                    instead of building it; repeatable
   -h, --help        Show this help
 EOF
 }
 
-OS=""; ARCH=""; OUT_DIR="${ROOT_DIR}/dist"; CACHE_DIR=""; PICOLIBC_FILE=""
+OS=""; ARCH=""; OUT_DIR="${ROOT_DIR}/dist"; CACHE_DIR=""; PREBUILT=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --os)        OS="$2"; shift 2 ;;
         --arch)      ARCH="$2"; shift 2 ;;
         --out)       OUT_DIR="$2"; shift 2 ;;
         --cache-dir) CACHE_DIR="$2"; shift 2 ;;
-        --picolibc)  PICOLIBC_FILE="$2"; shift 2 ;;
+        --prebuilt)  PREBUILT+=("$2"); shift 2 ;;
         -h|--help)   usage; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
@@ -59,9 +59,6 @@ case "${ARCH}" in x86_64|aarch64) ;; *) die "unsupported arch: ${ARCH}" ;; esac
 [ "${OS}/${ARCH}" = darwin/x86_64 ] && die "unsupported platform: darwin/x86_64"
 
 require_cmd tar
-# The picolibc compile happens after the (large) downloads; fail on its
-# missing tools up front rather than at the end.
-[ -n "${PICOLIBC_FILE}" ] || require_cmd git meson ninja
 mkdir -p "${OUT_DIR}"
 
 STAGE_DIR="$(mktemp -d)"
@@ -73,50 +70,62 @@ mkdir -p "${BUNDLE_ROOT}/components"
 
 log_info "Building bundle: ${BUNDLE_NAME}"
 
-# ---- 1. Download components -------------------------------------------------
-# Fetch each downloadable component archive (reusing the cache when
-# available — see download_cached). Only `name` and `url_fn` are needed
-# here — `dest_subdir` and `strip` are used by install.sh, not the
-# builder. picolibc is compiled, not downloaded, and is handled in the
-# build step below once the toolchain it needs is present.
+# ---- 1. Fetch components -------------------------------------------------------
+# A component whose function returns a URL is downloaded (reusing the cache
+# when available, see download_cached). The others are compiled: a toolchain
+# by build-toolchain.sh, only for this host since it runs the result, and a
+# picolibc overlay by build-picolibc.sh against the toolchain fetched just
+# before it. --prebuilt supplies them instead (CI builds them once in
+# dedicated jobs). Only `name` and `url_fn` are needed here; `dest_subdir`
+# and `strip` are used by install.sh.
+
+host_matches() { [ "${OS}" = "$(detect_os)" ] && [ "${ARCH}" = "$(detect_arch)" ]; }
+
+used_prebuilt=()
 while IFS=: read -r name url_fn _ _; do
     [ -n "${name}" ] || continue
-    [ "${name}" = "picolibc" ] && continue
     url="$("${url_fn}" "${OS}" "${ARCH}")" \
         || die "no URL configured for ${name} on ${OS}/${ARCH}"
-    out="${BUNDLE_ROOT}/components/$(basename "${url}")"
-    download_cached "${url}" "${out}" "${CACHE_DIR}"
-    log_ok "ready $(basename "${out}") ($(wc -c < "${out}" | awk '{print $1}') bytes)"
+    filename="$(basename "${url}")"
+    out="${BUNDLE_ROOT}/components/${filename}"
+    prebuilt=""
+    for f in ${PREBUILT[@]+"${PREBUILT[@]}"}; do
+        [ "$(basename "${f}")" = "${filename}" ] && prebuilt="${f}"
+    done
+    if [ "${url}" != "${url#*://}" ]; then
+        download_cached "${url}" "${out}" "${CACHE_DIR}"
+    elif [ -n "${prebuilt}" ]; then
+        [ -f "${prebuilt}" ] || die "prebuilt archive not found: ${prebuilt}"
+        cp "${prebuilt}" "${out}"
+        used_prebuilt+=("${filename}")
+    elif toolchain_targets | grep -q ":${url_fn}:"; then
+        host_matches || die "no --prebuilt ${filename}: toolchains are built on their own host"
+        "${SCRIPT_DIR}/build-toolchain.sh" --target "$(toolchain_targets | grep ":${url_fn}:" | cut -d: -f1)" \
+            --out "${STAGE_DIR}/built" ${CACHE_DIR:+--cache-dir "${CACHE_DIR}"} < /dev/null
+        cp "${STAGE_DIR}/built/${filename}" "${out}"
+    elif picolibc_targets | grep -q ":${url_fn}\$"; then
+        entry="$(picolibc_targets | grep ":${url_fn}\$")"
+        toolchain_archive=""
+        if host_matches; then
+            toolchain_archive="${BUNDLE_ROOT}/components/$("$(echo "${entry}" | cut -d: -f2)" "${OS}" "${ARCH}")"
+        fi
+        "${SCRIPT_DIR}/build-picolibc.sh" --target "${entry%%:*}" --out "${STAGE_DIR}/built" \
+            ${toolchain_archive:+--toolchain-archive "${toolchain_archive}"} \
+            ${CACHE_DIR:+--cache-dir "${CACHE_DIR}"} < /dev/null
+        cp "${STAGE_DIR}/built/${filename}" "${out}"
+    else
+        die "don't know how to fetch ${name} (${filename})"
+    fi
+    log_ok "ready ${filename} ($(wc -c < "${out}" | awk '{print $1}') bytes)"
 done < <(sdk_components)
 
-# ---- 2. Build components ------------------------------------------------------
-# picolibc is compiled from source against the toolchain downloaded above.
-# --picolibc supplies a pre-built archive instead (CI builds it once in a
-# dedicated job and shares it across the bundle matrix); otherwise
-# build-picolibc.sh compiles it — with --cache-dir a previously built
-# overlay is reused, so only the first run after a bump pays the compile.
-picolibc_filename="$(picolibc_archive "${OS}" "${ARCH}")"
-picolibc_out="${BUNDLE_ROOT}/components/${picolibc_filename}"
-if [ -n "${PICOLIBC_FILE}" ]; then
-    [ -f "${PICOLIBC_FILE}" ] || die "picolibc archive not found: ${PICOLIBC_FILE}"
-    [ "$(basename "${PICOLIBC_FILE}")" = "${picolibc_filename}" ] \
-        || die "picolibc archive $(basename "${PICOLIBC_FILE}") does not match expected ${picolibc_filename} (stale build?)"
-    cp "${PICOLIBC_FILE}" "${picolibc_out}"
-else
-    log_info "Building picolibc"
-    # Reuse the toolchain downloaded above when it can run here; for a
-    # cross-target bundle build-picolibc.sh fetches the matching host
-    # toolchain itself (cache-dir aware).
-    toolchain_archive=""
-    if [ "${OS}" = "$(detect_os)" ] && [ "${ARCH}" = "$(detect_arch)" ]; then
-        toolchain_archive="${BUNDLE_ROOT}/components/$(basename "$(arm_gnu_toolchain_url "${OS}" "${ARCH}")")"
-    fi
-    "${SCRIPT_DIR}/build-picolibc.sh" --out "${STAGE_DIR}/picolibc" \
-        ${toolchain_archive:+--toolchain-archive "${toolchain_archive}"} \
-        ${CACHE_DIR:+--cache-dir "${CACHE_DIR}"}
-    cp "${STAGE_DIR}/picolibc/${picolibc_filename}" "${picolibc_out}"
-fi
-log_ok "ready $(basename "${picolibc_out}") ($(wc -c < "${picolibc_out}" | awk '{print $1}') bytes)"
+# A supplied archive the bundle does not use is a stale build.
+for f in ${PREBUILT[@]+"${PREBUILT[@]}"}; do
+    case " ${used_prebuilt[*]+${used_prebuilt[*]}} " in
+        *" $(basename "${f}") "*) ;;
+        *) die "prebuilt archive $(basename "${f}") is not part of this bundle (stale build?)" ;;
+    esac
+done
 
 # ---- 3. Pack ------------------------------------------------------------------
 # Embed manifest, install script, and pinned versions.
