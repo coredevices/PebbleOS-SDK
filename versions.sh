@@ -12,7 +12,7 @@
 
 # ---- SDK -------------------------------------------------------------------
 
-SDK_VERSION="${SDK_VERSION:-0.1.18}"
+SDK_VERSION="${SDK_VERSION:-0.1.19}"
 
 # GitHub repo where bundles + installer are published.
 SDK_REPO="${SDK_REPO:-coredevices/PebbleOS-SDK}"
