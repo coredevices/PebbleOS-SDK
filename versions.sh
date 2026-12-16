@@ -133,7 +133,7 @@ EOF
 
 # <upstream release>-pebble<n>; bump the -pebble suffix when the pinned
 # commit, patches, or build options change.
-PICOLIBC_VERSION="1.8.11-pebble4"
+PICOLIBC_VERSION="1.8.11-pebble5"
 # Upstream commit the build pins (1.8.11 plus upstream fixes; the revision
 # PebbleOS builds against).
 # shellcheck disable=SC2034 # consumed by scripts/build-picolibc.sh
