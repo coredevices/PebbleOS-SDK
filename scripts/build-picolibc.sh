@@ -26,9 +26,7 @@
 # Build options match the PebbleOS firmware ABI: C99 formatted I/O with
 # long-long support (the firmware printf contract), no thread-local storage
 # (libc state is a single global block; the firmware does not program a TLS
-# base per task), and 32-bit time_t baked into the installed headers via
-# patches/picolibc/ (matches the firmware RTC/storage ABI and its %ld time
-# format strings).
+# base per task), and upstream's 64-bit time_t.
 
 set -euo pipefail
 
@@ -258,7 +256,7 @@ write_sha256 "${OUT_DIR}" "${ARCHIVE_NAME}"
 # ---- smoke test ---------------------------------------------------------------
 # Overlay the produced archive onto the pristine toolchain tree (exactly
 # what install.sh does) and verify the contract PebbleOS relies on: gcc
-# finds picolibc.specs, time_t is long (32-bit on the firmware targets),
+# finds picolibc.specs, time_t is 64-bit,
 # and a program links for every core the firmware targets.
 
 log_info "Smoke-testing overlay"
@@ -272,9 +270,9 @@ fi
 cat > "${WORK_DIR}/smoke.c" <<'EOF'
 #include <stdio.h>
 #include <time.h>
-_Static_assert(sizeof(time_t) == sizeof(long), "time_t must be long");
+_Static_assert(sizeof(time_t) == 8, "time_t must be 64-bit");
 int main(void) {
-    printf("%lld %ld\n", 1LL << 40, (long)time(NULL));
+    printf("%lld %lld\n", 1LL << 40, (long long)time(NULL));
     return 0;
 }
 EOF

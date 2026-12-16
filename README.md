@@ -128,7 +128,7 @@ during the bundle build by `scripts/build-picolibc.sh` from upstream
 source at `PICOLIBC_COMMIT` (the revision PebbleOS builds against),
 patched with `patches/picolibc/`, once per toolchain and for all of its
 multilibs, with the PebbleOS firmware ABI (C99 + long-long formatted I/O,
-no TLS, 32-bit `time_t`), optimized for size except for `memcpy`,
+no TLS, 64-bit `time_t`), optimized for size except for `memcpy`,
 `memmove` and `memset`, and packed into the SDK bundle like any other
 component. Being target-only code, the same archives are embedded in every
 platform bundle.
