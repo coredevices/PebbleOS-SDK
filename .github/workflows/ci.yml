@@ -101,6 +101,7 @@ jobs:
           test -x "$PREFIX/arm-pebbleos-eabi/bin/arm-pebbleos-eabi-gcc"
           test -x "$PREFIX/riscv64-pebbleos-elf/bin/riscv64-pebbleos-elf-gcc"
           test -x "$PREFIX/qemu/bin/qemu-pebble"
+          test -x "$PREFIX/qemu/bin/qemu-pebble-riscv32"
           test -x "$PREFIX/sftool/sftool"
           cat "$PREFIX/.sdk-info"
 
@@ -114,9 +115,11 @@ jobs:
           # — a permissive check here once hid broken bundles. The alarm
           # caps a hung startup (macOS modal error dialog) and DYLD_* is
           # set inside perl: exec'ing the SIP-protected perl strips it.
-          perl -e '$ENV{DYLD_FALLBACK_LIBRARY_PATH} = "/var/empty";
-                   alarm 120; exec @ARGV or die "exec: $!"' \
-            qemu-pebble --version
+          for qemu in qemu-pebble qemu-pebble-riscv32; do
+            perl -e '$ENV{DYLD_FALLBACK_LIBRARY_PATH} = "/var/empty";
+                     alarm 120; exec @ARGV or die "exec: $!"' \
+              "$qemu" --version
+          done
 
       - name: Link with picolibc
         run: |
