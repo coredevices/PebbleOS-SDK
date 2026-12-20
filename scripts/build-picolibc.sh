@@ -85,6 +85,7 @@ case "${TARGET}" in
     arm-*)
         CPU_FAMILY="arm"
         SMOKE_FLAGS=(
+            "-mthumb -mcpu=cortex-m0plus"
             "-mthumb -mcpu=cortex-m4"
             "-mthumb -mcpu=cortex-m4 -mfloat-abi=softfp -mfpu=fpv4-sp-d16"
             "-mthumb -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16"
