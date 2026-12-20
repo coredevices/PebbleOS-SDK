@@ -73,11 +73,13 @@ ARM_TARGET="arm-pebbleos-eabi"
 RISCV_TARGET="riscv64-pebbleos-elf"
 
 # Arm multilibs, as GCC MULTILIB_REQUIRED entries, for the cores PebbleOS
-# builds for: Cortex-M4 (no FPU, FPv4-SP), Cortex-M7 (FPv5-SP, FPv5-D16),
-# Cortex-M33 and STAR-MC1 (no FPU, FPv5-SP), each FPU in softfp and hard.
+# builds for: Cortex-M0+, Cortex-M4 (no FPU, FPv4-SP), Cortex-M7 (FPv5-SP,
+# FPv5-D16), Cortex-M33 and STAR-MC1 (no FPU, FPv5-SP), each FPU in softfp
+# and hard.
 # Cortex-M7 FPv5-SP maps to armv7e-m+fp and DSP variants to the plain arch.
 # shellcheck disable=SC2034 # consumed by scripts/build-toolchain.sh
 ARM_MULTILIBS="
+mthumb/march=armv6s-m/mfloat-abi=soft
 mthumb/march=armv7e-m/mfloat-abi=soft
 mthumb/march=armv7e-m+fp/mfloat-abi=softfp
 mthumb/march=armv7e-m+fp/mfloat-abi=hard
