@@ -244,6 +244,17 @@ rm -f "${PREFIX}/build.log.bz2"
 cp "${BUILD_DIR}/.config" "${PREFIX}/crosstool-ng.config"
 
 "${PREFIX}/bin/${TARGET}-gcc" --version > /dev/null || die "built gcc does not run"
+# libgcc reaches its data relative to the pc (toolchains/<target>.defconfig),
+# so that code linked with it runs wherever it is loaded.
+case "${TARGET}" in
+    riscv*)
+        while IFS= read -r lib; do
+            if "${PREFIX}/bin/${TARGET}-readelf" -rW "${lib}" | grep 'R_RISCV_HI20' > /dev/null; then
+                die "${lib} has absolute addresses (R_RISCV_HI20)"
+            fi
+        done < <(find "${PREFIX}/lib/gcc" -name libgcc.a)
+        ;;
+esac
 [ -d "$("${PREFIX}/bin/${TARGET}-gcc" -print-sysroot)" ] || die "built gcc has no sysroot"
 
 # GDB finds the bundled libpython relative to itself.
