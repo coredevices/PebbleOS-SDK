@@ -110,7 +110,10 @@ so it does not depend on the host's Python.
 - `arm-pebbleos-eabi`: `ARM_MULTILIBS`, the Cortex-M cores PebbleOS
   builds for (GCC's `rmprofile` matching, trimmed to those multilibs).
 - `riscv64-pebbleos-elf`: one toolchain for RV32 and RV64, defaulting to
-  rv64imac/lp64, with the RV32 multilibs in `RISCV_MULTILIBS`.
+  rv64imac/lp64, with the RV32 multilibs in `RISCV_MULTILIBS`. Its
+  libraries, libgcc and picolibc, are built with `-mcmodel=medany`: they
+  reach their data relative to the pc, so code linked with them runs
+  wherever it is loaded, as a PebbleOS app is.
 
 To update: change the versions, a defconfig or a multilib list, and bump
 the `-pebble<n>` suffix of `TOOLCHAIN_VERSION`. A toolchain takes long to

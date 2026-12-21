@@ -41,7 +41,7 @@ GDB_VERSION="17.2"
 
 # <gcc version>-pebble<n>; bump the -pebble suffix when the crosstool-ng
 # version, a defconfig, the multilibs, patches/gcc/ or GDB's Python change.
-TOOLCHAIN_VERSION="${GCC_VERSION}-pebble1"
+TOOLCHAIN_VERSION="${GCC_VERSION}-pebble2"
 
 # GDB's Python: a relocatable CPython build shipped inside each toolchain.
 # https://github.com/astral-sh/python-build-standalone/releases

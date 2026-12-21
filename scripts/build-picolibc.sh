@@ -84,6 +84,7 @@ done < <(picolibc_targets)
 case "${TARGET}" in
     arm-*)
         CPU_FAMILY="arm"
+        LIB_C_ARGS=""
         SMOKE_FLAGS=(
             "-mthumb -mcpu=cortex-m4"
             "-mthumb -mcpu=cortex-m4 -mfloat-abi=softfp -mfpu=fpv4-sp-d16"
@@ -96,6 +97,9 @@ case "${TARGET}" in
         ;;
     riscv*)
         CPU_FAMILY="riscv64"
+        # Data reached relative to the pc, as in the toolchain's libgcc: code
+        # linked with the library runs wherever it is loaded.
+        LIB_C_ARGS=", '-mcmodel=medany'"
         SMOKE_FLAGS=(
             "-march=rv32emc_zicsr_zifencei -mabi=ilp32e -mcmodel=medany"
             "-march=rv32imac_zicsr_zifencei -mabi=ilp32 -mcmodel=medany"
@@ -187,7 +191,7 @@ done
 CROSS_FILE="${WORK_DIR}/cross.txt"
 cat > "${CROSS_FILE}" <<EOF
 [binaries]
-c = ['${TARGET}-gcc', '-nostdlib']
+c = ['${TARGET}-gcc', '-nostdlib'${LIB_C_ARGS}]
 ar = '${TARGET}-ar'
 as = '${TARGET}-as'
 nm = '${TARGET}-nm'
@@ -238,6 +242,15 @@ STAGED_ROOT="${STAGING}${TOOLCHAIN}"
 [ -d "${STAGED_ROOT}" ] || die "unexpected staging layout (no ${STAGED_ROOT})"
 find "${STAGED_ROOT}/lib/gcc" -name picolibc.specs 2>/dev/null | grep -q . \
     || die "picolibc.specs missing from staged install"
+case "${TARGET}" in
+    riscv*)
+        while IFS= read -r lib; do
+            if "${TARGET}-readelf" -rW "${lib}" | grep 'R_RISCV_HI20' > /dev/null; then
+                die "${lib} has absolute addresses (R_RISCV_HI20)"
+            fi
+        done < <(find "${STAGED_ROOT}" -name 'lib*.a')
+        ;;
+esac
 
 PKG_DIR="${WORK_DIR}/pkg"
 PKG_NAME="picolibc-${PICOLIBC_VERSION}"
