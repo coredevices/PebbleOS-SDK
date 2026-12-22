@@ -86,6 +86,7 @@ case "${TARGET}" in
         CPU_FAMILY="arm"
         LIB_C_ARGS=""
         SMOKE_FLAGS=(
+            "-mthumb -mcpu=cortex-m3"
             "-mthumb -mcpu=cortex-m4"
             "-mthumb -mcpu=cortex-m4 -mfloat-abi=softfp -mfpu=fpv4-sp-d16"
             "-mthumb -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16"
