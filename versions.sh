@@ -41,7 +41,7 @@ GDB_VERSION="17.2"
 
 # <gcc version>-pebble<n>; bump the -pebble suffix when the crosstool-ng
 # version, a defconfig, the multilibs, patches/gcc/ or GDB's Python change.
-TOOLCHAIN_VERSION="${GCC_VERSION}-pebble2"
+TOOLCHAIN_VERSION="${GCC_VERSION}-pebble3"
 
 # GDB's Python: a relocatable CPython build shipped inside each toolchain.
 # https://github.com/astral-sh/python-build-standalone/releases
@@ -76,8 +76,11 @@ RISCV_TARGET="riscv64-pebbleos-elf"
 # builds for: Cortex-M4 (no FPU, FPv4-SP), Cortex-M7 (FPv5-SP, FPv5-D16),
 # Cortex-M33 and STAR-MC1 (no FPU, FPv5-SP), each FPU in softfp and hard.
 # Cortex-M7 FPv5-SP maps to armv7e-m+fp and DSP variants to the plain arch.
+# armv7-m is the Cortex-M3 that PebbleOS apps are compiled for, whatever
+# the core of the watch: without it they link the Arm-mode default.
 # shellcheck disable=SC2034 # consumed by scripts/build-toolchain.sh
 ARM_MULTILIBS="
+mthumb/march=armv7-m/mfloat-abi=soft
 mthumb/march=armv7e-m/mfloat-abi=soft
 mthumb/march=armv7e-m+fp/mfloat-abi=softfp
 mthumb/march=armv7e-m+fp/mfloat-abi=hard

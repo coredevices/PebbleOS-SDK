@@ -108,7 +108,8 @@ on them. GDB is built with Python, linked against a relocatable CPython
 so it does not depend on the host's Python.
 
 - `arm-pebbleos-eabi`: `ARM_MULTILIBS`, the Cortex-M cores PebbleOS
-  builds for (GCC's `rmprofile` matching, trimmed to those multilibs).
+  builds for (GCC's `rmprofile` matching, trimmed to those multilibs),
+  and the Cortex-M3 its apps are compiled for.
 - `riscv64-pebbleos-elf`: one toolchain for RV32 and RV64, defaulting to
   rv64imac/lp64, with the RV32 multilibs in `RISCV_MULTILIBS`. Its
   libraries, libgcc and picolibc, are built with `-mcmodel=medany`: they
